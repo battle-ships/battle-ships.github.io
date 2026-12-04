@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Battleship – Zeeslag</title>
+<style>
+  html, body { margin: 0; min-height: 100%; background: #0f172a; }
+  body { min-height: 100vh; display: grid; place-items: center; }
+</style>
+</head>
+<body>
+
+<battle-ships></battle-ships>
+
+<!-- Reusable ship graphics; viewBox width = size * 40 so each cell is 40 units -->
+<template id="ship-carrier">
+  <svg viewBox="0 0 200 40" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M4 8 H176 L196 20 L176 32 H4 Z" fill="#64748b" stroke="#1e293b" stroke-width="3"/>
+    <rect x="30" y="13" width="90" height="14" fill="#94a3b8" stroke="#1e293b" stroke-width="2"/>
+    <rect x="130" y="14" width="22" height="12" fill="#334155"/>
+  </svg>
+</template>
+<template id="ship-battleship">
+  <svg viewBox="0 0 160 40" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M4 9 H136 L156 20 L136 31 H4 Z" fill="#64748b" stroke="#1e293b" stroke-width="3"/>
+    <circle cx="40" cy="20" r="8" fill="#334155"/>
+    <circle cx="75" cy="20" r="8" fill="#334155"/>
+    <rect x="100" y="14" width="22" height="12" fill="#94a3b8" stroke="#1e293b" stroke-width="2"/>
+  </svg>
+</template>
+<template id="ship-cruiser">
+  <svg viewBox="0 0 120 40" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M4 10 H96 L116 20 L96 30 H4 Z" fill="#6b7f95" stroke="#1e293b" stroke-width="3"/>
+    <rect x="30" y="14" width="40" height="12" fill="#94a3b8" stroke="#1e293b" stroke-width="2"/>
+    <circle cx="82" cy="20" r="5" fill="#334155"/>
+  </svg>
+</template>
+<template id="ship-submarine">
+  <svg viewBox="0 0 120 40" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="4" y="9" width="108" height="22" rx="11" fill="#475569" stroke="#1e293b" stroke-width="3"/>
+    <rect x="44" y="3" width="24" height="12" rx="3" fill="#64748b" stroke="#1e293b" stroke-width="2"/>
+    <circle cx="96" cy="20" r="4" fill="#cbd5e1"/>
+  </svg>
+</template>
+<template id="ship-destroyer">
+  <svg viewBox="0 0 80 40" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M4 11 H56 L76 20 L56 29 H4 Z" fill="#64748b" stroke="#334155" stroke-width="3"/>
+    <rect x="20" y="15" width="22" height="10" fill="#94a3b8" stroke="#1e293b" stroke-width="2"/>
+  </svg>
+</template>
+
+<script>
+customElements.define(
+  "battle-ships",
+  class extends HTMLElement {
+    constructor() {
+      super().attachShadow({ mode: "open" });
+    }
+
+    static FLEET = [
+      ["carrier", "Carrier", 5], ["battleship", "Battleship", 4], ["cruiser", "Cruiser", 3],
+      ["submarine", "Submarine", 3], ["destroyer", "Destroyer", 2],
+    ];
+    static N = 10;
+    static API = "battle-ships.php";
+
+    connectedCallback() {
+      this.ships = {};      // local placement: name -> {name,size,x,y,vertical}
+      this.selected = "carrier";
+      this.state = null;
+      this.view = "register";
+      this.note = "";
+      this.shadowRoot.innerHTML = `
+<style>
+  :host { display: block; box-sizing: border-box; width: 100%; max-width: 1000px; padding: 12px; color: #e2e8f0; font: 16px/1.4 system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  h1 { margin: 0 0 8px; font-size: 1.4rem; letter-spacing: .1em; text-transform: uppercase; text-align: center; }
+  header { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-weight: 600; }
+  header span { padding: 6px 12px; border-radius: 6px; background: #1e293b; border: 2px solid transparent; }
+  header .turn { border-color: #fbbf24; }
+  #status { margin: 10px 0; padding: 10px; min-height: 2.8em; text-align: center; background: #1e293b; border-radius: 6px; border-left: 6px solid #38bdf8; }
+  button, input { font: inherit; min-height: 44px; padding: 8px 14px; border-radius: 6px; border: 2px solid #475569; background: #e2e8f0; color: #0f172a; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button:focus-visible, input:focus-visible { outline: 3px solid #fbbf24; outline-offset: 2px; }
+  button[aria-pressed=true] { background: #fbbf24; border-color: #b45309; }
+  form, .controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 10px 0; }
+  .boards { display: grid; gap: 16px; grid-template-columns: 1fr; }
+  @media (min-width: 760px) { .boards { grid-template-columns: 1fr 1fr; } }
+  section h2 { margin: 0 0 4px; font-size: 1rem; text-align: center; }
+  .frame { display: grid; grid-template: 22px 1fr / 22px 1fr; font-size: .75rem; text-align: center; color: #94a3b8; }
+  .cols { grid-column: 2; display: grid; grid-template-columns: repeat(10, 1fr); }
+  .rows { display: grid; grid-template-rows: repeat(10, 1fr); align-items: center; }
+  .board { position: relative; aspect-ratio: 1; background: #1d6fa5; border: 3px solid #0c4a6e; border-radius: 4px; }
+  .ships, .cells { position: absolute; inset: 0; }
+  .ships { pointer-events: none; }
+  .ship { position: absolute; height: 10%; transform-origin: top left; }
+  .ship svg { width: 100%; height: 100%; display: block; }
+  .ship.sel { filter: drop-shadow(0 0 3px #fbbf24) drop-shadow(0 0 3px #fbbf24); }
+  .cells { display: grid; grid-template: repeat(10, 1fr) / repeat(10, 1fr); }
+  .cell { min-height: 0; padding: 0; border: 1px solid rgba(255,255,255,.35); border-radius: 0; background: transparent; color: #fff; font-weight: 900; font-size: clamp(.8rem, 4vw, 1.4rem); line-height: 1; }
+  .cell:not(:disabled):hover { background: rgba(255,255,255,.25); }
+  .cell:disabled { opacity: 1; cursor: default; }
+  .cell.hit { color: #fff; background: rgba(220,38,38,.85); }
+  .cell.miss { color: #e2e8f0; background: rgba(148,163,184,.55); }
+  ul { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+  .sunk { text-decoration: line-through; opacity: .7; }
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: no-preference) { #status { transition: border-color .3s; } }
+</style>
+<h1>Battleship · Zeeslag</h1>
+<header><span id="me"></span><span id="opp"></span></header>
+<div id="status" role="status" aria-live="polite"></div>
+<form id="reg"><label>Your name <input name="name" maxlength="20" required autocomplete="nickname"></label><button>Join game</button></form>
+<div id="wait" class="controls" hidden><button id="cancel">Cancel</button></div>
+<div id="game" hidden>
+  <div id="place" class="controls">
+    <ul id="fleet" aria-label="Your fleet"></ul>
+    <button id="rotate">Rotate ship</button>
+    <button id="random">Random fleet</button>
+    <button id="ready" disabled>Ready</button>
+  </div>
+  <div class="boards">
+    <section><h2>Your fleet</h2><div id="own"></div></section>
+    <section><h2>Opponent's waters</h2><div id="enemy"></div></section>
+  </div>
+  <div class="controls"><button id="quit">Quit game</button><button id="again" hidden>New Game</button></div>
+</div>`;
+      const $ = (id) => this.shadowRoot.getElementById(id);
+      this.$ = $;
+      $("reg").onsubmit = (e) => { e.preventDefault(); this.register(new FormData(e.target).get("name")); };
+      $("cancel").onclick = () => this.leave();
+      $("quit").onclick = () => this.quit();
+      $("again").onclick = () => this.leave();
+      $("rotate").onclick = () => this.rotate();
+      $("random").onclick = () => this.randomFleet();
+      $("ready").onclick = () => this.send("ready", { ships: Object.values(this.ships) });
+      this.token = sessionStorage.getItem("battleships-token");
+      if (this.token) this.connect(); else this.render();
+    }
+
+    disconnectedCallback() { this.es?.close(); }
+
+    // ---- networking ----
+    async send(action, data = {}) {
+      try {
+        const r = await fetch(`${this.constructor.API}?action=${action}`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: this.token, ...data }),
+        });
+        const j = await r.json();
+        if (!r.ok) { this.note = j.error || "Request failed"; this.render(); return null; }
+        return j;
+      } catch { this.note = "Connection problem, try again."; this.render(); return null; }
+    }
+
+    async register(name) {
+      const j = await this.send("register", { name });
+      if (!j) return;
+      this.token = j.token;
+      sessionStorage.setItem("battleships-token", this.token);
+      this.connect();
+    }
+
+    connect() {
+      this.es?.close();
+      this.view = "waiting";
+      const es = (this.es = new EventSource(`${this.constructor.API}?action=stream&token=${this.token}`));
+      es.addEventListener("state", (e) => this.update(JSON.parse(e.data)));
+      es.addEventListener("gone", () => this.leave());
+      es.onerror = () => { if (es.readyState === EventSource.CLOSED) this.leave(); }; // 404: unknown token; otherwise auto-reconnect
+    }
+
+    async quit() {
+      if (this.state?.phase !== "over" && !confirm("Quit the game? Your opponent wins.")) return;
+      if (this.state?.phase !== "over") await this.send("quit");
+    }
+
+    leave() {
+      this.es?.close();
+      if (this.token && this.state?.phase !== "over") fetch(`${this.constructor.API}?action=quit`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: this.token }) }).catch(() => {});
+      sessionStorage.removeItem("battleships-token");
+      this.token = this.state = null;
+      this.ships = {}; this.selected = "carrier"; this.note = "";
+      this.view = "register";
+      this.render();
+    }
+
+    update(s) {
+      const prev = this.state;
+      this.state = s;
+      this.note = "";
+      if (s.phase === "placing" && !s.ready && !prev) this.randomFleet(false);
+      this.render();
+    }
+
+    // ---- placement ----
+    cellsOf(sh) {
+      return Array.from({ length: sh.size }, (_, i) => [sh.x + (sh.vertical ? 0 : i), sh.y + (sh.vertical ? i : 0)]);
+    }
+
+    fits(sh, ignore) {
+      const N = this.constructor.N, used = new Set();
+      for (const o of Object.values(this.ships)) if (o.name !== ignore) this.cellsOf(o).forEach(([x, y]) => used.add(x + "," + y));
+      return this.cellsOf(sh).every(([x, y]) => x >= 0 && y >= 0 && x < N && y < N && !used.has(x + "," + y));
+    }
+
+    place(x, y) {
+      const f = this.constructor.FLEET.find((f) => f[0] === this.selected);
+      const old = this.ships[f[0]];
+      const sh = { name: f[0], size: f[2], x, y, vertical: old?.vertical ?? false };
+      if (this.fits(sh, f[0])) { this.ships[f[0]] = sh; this.note = `${f[1]} placed.`; }
+      else this.note = "Illegal position: ships may not overlap or leave the board.";
+      this.render();
+    }
+
+    rotate() {
+      const sh = this.ships[this.selected];
+      if (!sh) { this.note = "Place the ship on the board first, then rotate it."; return this.render(); }
+      const r = { ...sh, vertical: !sh.vertical };
+      if (this.fits(r, sh.name)) this.ships[sh.name] = r; else this.note = "Cannot rotate here: no room.";
+      this.render();
+    }
+
+    randomFleet(show = true) {
+      const N = this.constructor.N;
+      this.ships = {};
+      for (const [name, , size] of this.constructor.FLEET) {
+        for (let t = 0; t < 500; t++) {
+          const sh = { name, size, vertical: Math.random() < .5, x: 0, y: 0 };
+          sh.x = Math.floor(Math.random() * (N - (sh.vertical ? 0 : size - 1)));
+          sh.y = Math.floor(Math.random() * (N - (sh.vertical ? size - 1 : 0)));
+          if (this.fits(sh)) { this.ships[name] = sh; break; }
+        }
+      }
+      if (!Object.keys(this.ships).length || Object.keys(this.ships).length < 5) return this.randomFleet(show);
+      if (show) this.render();
+    }
+
+    // ---- rendering ----
+    shipEl(sh, extra = "") {
+      const el = document.createElement("div");
+      el.className = "ship " + extra;
+      const t = document.getElementById("ship-" + sh.name);
+      el.append(t.content.cloneNode(true));
+      el.style.left = sh.x * 10 + "%";
+      el.style.top = sh.y * 10 + "%";
+      el.style.width = sh.size * 10 + "%";
+      if (sh.vertical) el.style.transform = "rotate(90deg) translateY(-100%)";
+      return el;
+    }
+
+    // Build a 10x10 board. cellFn(x,y) returns {cls, mark, label, disabled, onclick}
+    board(host, ships, cellFn) {
+      const L = "ABCDEFGHIJ";
+      host.replaceChildren();
+      const frame = document.createElement("div");
+      frame.className = "frame";
+      frame.innerHTML = `<div class="cols">${[...Array(10)].map((_, i) => `<span>${i + 1}</span>`).join("")}</div>
+        <div class="rows">${[...L].map((c) => `<span>${c}</span>`).join("")}</div>`;
+      const b = document.createElement("div");
+      b.className = "board";
+      const sl = document.createElement("div");
+      sl.className = "ships";
+      ships.forEach(([sh, cls]) => sl.append(this.shipEl(sh, cls)));
+      const cl = document.createElement("div");
+      cl.className = "cells";
+      for (let y = 0; y < 10; y++) for (let x = 0; x < 10; x++) {
+        const c = cellFn(x, y), btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cell " + (c.cls || "");
+        btn.textContent = c.mark || "";
+        btn.setAttribute("aria-label", `${L[y]}${x + 1}, ${c.label}`);
+        btn.disabled = !!c.disabled;
+        if (c.onclick) btn.onclick = c.onclick;
+        cl.append(btn);
+      }
+      b.append(sl, cl);
+      frame.append(b);
+      b.style.gridColumn = 2;
+      host.append(frame);
+      b.style.gridColumn = "2";
+    }
+
+    render() {
+      const $ = this.$, s = this.state;
+      const phase = this.token ? (s ? s.phase : "waiting") : "register";
+      $("reg").hidden = phase !== "register";
+      $("wait").hidden = phase !== "waiting";
+      $("game").hidden = !["placing", "battle", "over"].includes(phase);
+      $("me").textContent = s ? `You: ${s.name}` : "You: –";
+      $("opp").textContent = s?.opponent ? `Opponent: ${s.opponent}` : "Opponent: –";
+      $("me").classList.toggle("turn", !!s?.myTurn);
+      $("opp").classList.toggle("turn", phase === "battle" && !s.myTurn);
+
+      let msg = "Enter your name to start.";
+      if (phase === "waiting") msg = "Waiting for opponent...";
+      if (phase === "placing") msg = s.ready ? "Waiting for opponent to finish placement."
+        : "Opponent joined. Position your fleet: select a ship, then tap a cell on your fleet board.";
+      if (phase === "battle") msg = this.battleMessage(s);
+      if (phase === "over") msg = (s.winner === "me" ? "You won!" : "You lost!") + (s.reason === "quit" ? (s.winner === "me" ? " Opponent quit." : " You quit.") : "") + " " + this.shotMessage(s);
+      $("status").textContent = (this.note ? this.note + " " : "") + msg;
+      if (!s || !["placing", "battle", "over"].includes(phase)) return;
+
+      const placing = phase === "placing" && !s.ready;
+      $("place").hidden = !placing;
+      $("quit").hidden = phase === "over";
+      $("again").hidden = phase !== "over";
+
+      const fleet = $("fleet");
+      fleet.replaceChildren(...this.constructor.FLEET.map(([name, label, size]) => {
+        const li = document.createElement("li"), b = document.createElement("button");
+        b.type = "button";
+        b.textContent = `${label} (${size})${this.ships[name] ? " ✓" : ""}`;
+        b.setAttribute("aria-pressed", String(this.selected === name));
+        b.onclick = () => { this.selected = name; this.render(); };
+        li.append(b);
+        return li;
+      }));
+      $("ready").disabled = Object.keys(this.ships).length !== 5;
+
+      // own board
+      const mine = placing ? Object.values(this.ships) : s.myShips;
+      const occupied = new Map();
+      mine.forEach((sh) => this.cellsOf(sh).forEach(([x, y]) => occupied.set(x + "," + y, sh)));
+      const incoming = new Map(s.incoming.map((t) => [t.x + "," + t.y, t.hit]));
+      this.board(this.$("own"), mine.map((sh) => [sh, placing && sh.name === this.selected ? "sel" : ""]), (x, y) => {
+        const k = x + "," + y, sh = occupied.get(k), shot = incoming.get(k);
+        const base = sh ? `${sh.name}` : "water";
+        if (shot !== undefined) return { cls: shot ? "hit" : "miss", mark: shot ? "X" : "O", label: `${base}, ${shot ? "hit" : "miss"}`, disabled: true };
+        return { label: base, disabled: !placing, onclick: () => this.place(x, y) };
+      });
+
+      // opponent board
+      const out = new Map(s.outgoing.map((t) => [t.x + "," + t.y, t.hit]));
+      const canShoot = phase === "battle" && s.myTurn;
+      this.board(this.$("enemy"), s.opponentSunk.map((sh) => [sh, ""]), (x, y) => {
+        const shot = out.get(x + "," + y);
+        if (shot !== undefined) return { cls: shot ? "hit" : "miss", mark: shot ? "X" : "O", label: shot ? "hit" : "miss", disabled: true };
+        return { label: "unknown", disabled: !canShoot, onclick: () => this.shoot(x, y) };
+      });
+    }
+
+    shoot(x, y) { this.send("shoot", { x, y }); }
+
+    shotMessage(s) {
+      const l = s.last;
+      if (!l) return "";
+      const L = "ABCDEFGHIJ"[l.y] + (l.x + 1);
+      if (l.by === "me") return l.sunk ? `Ship sunk! You sank their ${l.sunk} (${L}).` : l.hit ? `You hit a ship! (${L})` : `You missed at ${L}.`;
+      return l.sunk ? `Ship sunk! Your ${l.sunk} was sunk (${L}).` : l.hit ? `Your ship was hit! (${L})` : `Opponent missed at ${L}.`;
+    }
+
+    battleMessage(s) {
+      return (s.myTurn ? "Your turn." : "Opponent's turn.") + " " + this.shotMessage(s);
+    }
+  }
+);
+</script>
+</body>
+</html>
